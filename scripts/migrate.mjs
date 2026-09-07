@@ -1,5 +1,5 @@
-import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 
 async function main() {
@@ -12,6 +12,9 @@ async function main() {
   const sql = postgres(url, {
     max: 1,
     ssl: process.env.DATABASE_SSL === 'disable' ? false : 'prefer',
+    // Drizzle's bookkeeping uses CREATE ... IF NOT EXISTS, which emits a
+    // NOTICE on every redeploy. Keep the deploy log clean.
+    onnotice: () => {},
   });
 
   try {

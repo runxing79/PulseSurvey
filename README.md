@@ -51,6 +51,11 @@ PostgreSQL instance together.
 Migrations run from the start command (`npm run db:migrate && npm run start`),
 so the schema is applied on every deploy. The migration is idempotent.
 
+The build runs `npm ci --include=dev`: Render sets `NODE_ENV=production`, which
+makes npm omit devDependencies, but the build needs them (Tailwind's PostCSS
+plugin, TypeScript). The migration runner is plain JavaScript and uses only
+runtime dependencies, so the start command never needs a devDependency.
+
 ### Notes on the Render free tier
 
 - Free web services sleep after ~15 minutes of inactivity; the first request

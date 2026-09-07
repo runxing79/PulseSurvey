@@ -11,7 +11,9 @@ services:
     plan: free
     region: singapore
     branch: claude/survey-website-render-deploy-a6to6d
-    buildCommand: npm ci && npm run build
+    # NODE_ENV=production makes npm omit devDependencies, and the build needs
+    # them (Tailwind's PostCSS plugin, TypeScript). --include=dev overrides that.
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run db:migrate && npm run start
     healthCheckPath: /
     envVars:

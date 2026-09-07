@@ -13,7 +13,7 @@
     "format": "oxfmt",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",
@@ -47,7 +47,6 @@
     "oxlint": "1.76.0",
     "oxlint-tsgolint": "^7.0.2001",
     "tailwindcss": "4.2.1",
-    "tsx": "4.20.6",
     "typescript": "5.9.3"
   }
 }
