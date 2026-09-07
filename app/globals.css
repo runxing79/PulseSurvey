@@ -1,0 +1,158 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-geist-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  --background: #edf3f8;
+  --foreground: #14213d;
+  --card: #ffffff;
+  --card-foreground: #14213d;
+  --popover: #ffffff;
+  --popover-foreground: #14213d;
+  --primary: #e9523b;
+  --primary-foreground: #ffffff;
+  --secondary: #d8f6f1;
+  --secondary-foreground: #123f46;
+  --muted: #edf2f7;
+  --muted-foreground: #5d6b7e;
+  --accent: #d7f0ff;
+  --accent-foreground: #164763;
+  --destructive: #b42318;
+  --border: #d6e0ea;
+  --input: #c9d5e2;
+  --ring: #2c7394;
+  --chart-1: #e9523b;
+  --chart-2: #16a394;
+  --chart-3: #3985b8;
+  --chart-4: #f3b33e;
+  --chart-5: #21345b;
+  --radius: 0.75rem;
+  --sidebar: #0d1d36;
+  --sidebar-foreground: #f5f8fb;
+  --sidebar-primary: #ff715b;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #18304f;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #27405f;
+  --sidebar-ring: #78d9cd;
+}
+
+.dark {
+  --background: #091426;
+  --foreground: #edf4fa;
+  --card: #10223c;
+  --card-foreground: #edf4fa;
+  --popover: #10223c;
+  --popover-foreground: #edf4fa;
+  --primary: #ff715b;
+  --primary-foreground: #14213d;
+  --secondary: #16443f;
+  --secondary-foreground: #d8f6f1;
+  --muted: #182b45;
+  --muted-foreground: #aab9ca;
+  --accent: #153f56;
+  --accent-foreground: #d7f0ff;
+  --destructive: #ff7b70;
+  --border: #29405c;
+  --input: #3a516c;
+  --ring: #78d9cd;
+  --chart-1: #ff715b;
+  --chart-2: #78d9cd;
+  --chart-3: #78c9f5;
+  --chart-4: #ffd178;
+  --chart-5: #c4d5ef;
+  --sidebar: #081321;
+  --sidebar-foreground: #edf4fa;
+  --sidebar-primary: #ff715b;
+  --sidebar-primary-foreground: #14213d;
+  --sidebar-accent: #17314e;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #29405c;
+  --sidebar-ring: #78d9cd;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+    background: var(--background);
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    min-width: 320px;
+    font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+    background-image:
+      radial-gradient(
+        circle at 94% 8%,
+        rgb(120 217 205 / 18%),
+        transparent 30rem
+      ),
+      radial-gradient(circle at 6% 88%, rgb(233 82 59 / 10%), transparent 28rem);
+  }
+
+  ::selection {
+    background: #ffd6cf;
+    color: #14213d;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
