@@ -77,5 +77,5 @@ runtime dependencies, so the start command never needs a devDependency.
 
 ## WhatsApp group archive
 
-[`whatsapp-ingest/`](whatsapp-ingest/README.md) is a separate service with its own
-dependencies and Render Blueprint. It shares nothing with the survey.
+[`whatsapp-archive/`](whatsapp-archive/README.md) is a separate project: code for
+a ChatGPT Site. It shares nothing with the survey.

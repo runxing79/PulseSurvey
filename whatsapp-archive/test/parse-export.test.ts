@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseExport } from '../src/parse-export.ts';
+import { AmbiguousDatesError, parseExport } from '../site/parse-export.ts';
+import { SG } from './helpers.ts';
 
-const SG = { timeZone: 'Asia/Singapore' };
 const utc = (at?: number) => new Date(at ?? 0).toISOString();
 
 const IOS = [
@@ -16,11 +16,11 @@ const IOS = [
   '\u200e[13/12/2026, 9:43:30\u202fPM] Bob: Plan.pdf • \u200e3 pages \u200edocument omitted',
   '[13/12/2026, 9:44:00\u202fPM] Ann: ok \u200e<This message was edited>',
   '[13/12/2026, 9:45:00\u202fPM] Ann: \u200eThis message was deleted.',
-  '[14/12/2026, 12:05:00\u202fAM] +65 9123 4567: midnight',
+  '[14/12/2026, 12:05:00\u202fAM] \u202a+65\u00a09123\u00a04567\u202c: midnight',
 ].join('\r\n');
 
-test('reads an iPhone export', () => {
-  const events = parseExport(IOS, SG);
+test('reads an iPhone export', async () => {
+  const { messages: events, revisions } = await parseExport(IOS, SG);
   assert.deepEqual(
     events.map((e) => [e.authorName, e.kind, e.body, e.mediaName]),
     [
@@ -36,10 +36,16 @@ test('reads an iPhone export', () => {
   assert.equal(utc(events[1]?.sentAt), '2026-12-13T13:41:03.000Z');
   assert.equal(utc(events.at(-1)?.sentAt), '2026-12-13T16:05:00.000Z');
   assert.ok(!JSON.stringify(events).includes('9123'));
+  assert.equal(events[5]?.edited, true);
+  // One edit, which keeps the new text, and one deletion, which keeps nothing.
+  assert.deepEqual(
+    revisions.map((r) => r.keep),
+    [[events[5]?.id], []],
+  );
 });
 
-test('reads an Android export', () => {
-  const events = parseExport(
+test('reads an Android export', async () => {
+  const { messages: events } = await parseExport(
     [
       '12/28/26, 21:41 - Ann added Bob',
       '12/28/26, 21:42 - Bob: IMG-20261228-WA0001.jpg (file attached)',
@@ -61,44 +67,40 @@ test('reads an Android export', () => {
   assert.equal(utc(events[0]?.sentAt), '2026-12-28T13:41:00.000Z');
 });
 
-test('works out the date order, or asks', () => {
+test('works out the date order, or asks', async () => {
   const day = (date: string) => `${date}, 10:00 - Ann: x`;
-  const parse = (dates: string[], dateOrder?: 'dmy' | 'mdy') =>
-    parseExport(dates.map(day).join('\n'), { ...SG, dateOrder }).map((e) =>
-      utc(e.sentAt).slice(0, 10),
-    );
+  const parse = async (dates: string[], dateOrder?: 'dmy' | 'mdy') => {
+    const text = dates.map(day).join('\n');
+    const { messages } = await parseExport(text, { ...SG, dateOrder });
+    return messages.map((m) => utc(m.sentAt).slice(0, 10));
+  };
   // Every number is 12 or less, but only one reading runs forwards.
-  assert.deepEqual(parse(['01/11/2026', '02/11/2026', '01/12/2026']), [
+  assert.deepEqual(await parse(['01/11/2026', '02/11/2026', '01/12/2026']), [
     '2026-11-01',
     '2026-11-02',
     '2026-12-01',
   ]);
-  assert.throws(() => parse(['01/02/2026']), /--date-order/);
-  assert.deepEqual(parse(['01/02/2026'], 'dmy'), ['2026-02-01']);
-  assert.deepEqual(parse(['2026-12-01']), ['2026-12-01']);
+  await assert.rejects(parse(['01/02/2026']), AmbiguousDatesError);
+  assert.deepEqual(await parse(['01/02/2026'], 'dmy'), ['2026-02-01']);
+  assert.deepEqual(await parse(['2026-12-01']), ['2026-12-01']);
 });
 
-test('ids survive a re-import, and repeats stay separate', () => {
-  const text = '28/12/2026, 10:00 - Ann: ok\n28/12/2026, 10:00 - Ann: ok';
-  const first = parseExport(text, SG).map((e) => e.id);
-  const later = parseExport(`${text}\n28/12/2026, 10:01 - Ann: new`, SG);
-  assert.equal(new Set(first).size, 2);
-  assert.deepEqual(
-    later.slice(0, 2).map((e) => e.id),
-    first,
-  );
+test('equal messages in the same minute stay separate', async () => {
+  const text = '28/12/2026, 10:00 - Ann: ok\n28/12/2026, 10:00 - Bob: ok';
+  const { messages } = await parseExport(text, SG);
+  assert.equal(new Set(messages.map((m) => m.id)).size, 2);
 });
 
-test('follows daylight saving', () => {
-  const at = (date: string) =>
-    utc(
-      parseExport(`${date}, 12:00 - Ann: x`, { timeZone: 'Europe/London' })[0]
-        ?.sentAt,
-    );
-  assert.equal(at('28/01/2026'), '2026-01-28T12:00:00.000Z');
-  assert.equal(at('28/07/2026'), '2026-07-28T11:00:00.000Z');
+test('follows daylight saving', async () => {
+  const at = async (date: string) => {
+    const zone = { timeZone: 'Europe/London' };
+    const chat = await parseExport(`${date}, 12:00 - Ann: x`, zone);
+    return utc(chat.messages[0]?.sentAt);
+  };
+  assert.equal(await at('28/01/2026'), '2026-01-28T12:00:00.000Z');
+  assert.equal(await at('28/07/2026'), '2026-07-28T11:00:00.000Z');
 });
 
-test('refuses a file that is not an export', () => {
-  assert.throws(() => parseExport('hello', SG), /No messages found/);
+test('refuses a file that is not an export', async () => {
+  await assert.rejects(parseExport('hello', SG), /No messages found/);
 });

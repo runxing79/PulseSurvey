@@ -1,16 +1,15 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import {
-  SIGNATURE_HEADER,
-  TIMESTAMP_HEADER,
-  sign,
-  type ArchiveEvent,
-  type MessageEvent,
-} from '../site/contract.ts';
 import type { Database, Statement } from '../site/database.ts';
-import { handleIngest } from '../site/ingest.ts';
+import { handleImport } from '../site/import.ts';
+import { parseExport } from '../site/parse-export.ts';
+import { uploadChat } from '../site/upload.ts';
 
-export const SECRET = 'test-secret-test-secret-test-secret';
+export const OWNER = 'owner@example.com';
+export const SG = { timeZone: 'Asia/Singapore' };
+export const as = (email: string) => ({
+  'oai-authenticated-user-email': email,
+});
 
 type Value = string | number | null;
 class FakeStatement implements Statement {
@@ -41,44 +40,22 @@ export function openSite() {
       sqlite.exec('COMMIT');
     },
   };
-  const ingest = async (events: ArchiveEvent[], extra: object = {}) =>
-    handleIngest(
-      await signedRequest(JSON.stringify({ chatId: 'main', events, ...extra })),
-      { db, ingestSecret: SECRET },
-    );
+  const env = { db, uploaderEmails: `someone@example.com, ${OWNER}` };
+  /** Stands in for the browser's fetch, signed in as the owner. */
+  const send: typeof fetch = (path, init) => {
+    const headers = new Headers(init?.headers);
+    for (const [k, v] of Object.entries(as(OWNER))) headers.set(k, v);
+    const request = new Request(`https://site.test${String(path)}`, {
+      ...init,
+      headers,
+    });
+    return handleImport(request, env);
+  };
+  const importText = async (text: string) => {
+    const chat = await parseExport(text, { ...SG, dateOrder: 'dmy' });
+    await uploadChat(chat, () => {}, send);
+  };
   const rows = () =>
     sqlite.prepare('SELECT * FROM messages ORDER BY sent_at, id').all();
-  return { db, ingest, rows };
-}
-
-export async function signedRequest(
-  body: string,
-  { secret = SECRET, at = Date.now() } = {},
-): Promise<Request> {
-  return new Request('https://site.test/api/ingest', {
-    method: 'POST',
-    headers: {
-      [TIMESTAMP_HEADER]: String(at),
-      [SIGNATURE_HEADER]: await sign(secret, String(at), body),
-    },
-    body,
-  });
-}
-
-export const NOON = Date.UTC(2026, 11, 27, 4, 0, 0);
-
-export function message(over: Partial<MessageEvent> = {}): MessageEvent {
-  return {
-    type: 'message',
-    id: 'A1',
-    source: 'live',
-    sentAt: NOON,
-    authorId: 'ann',
-    authorName: 'Ann',
-    kind: 'text',
-    body: 'hello',
-    mediaName: null,
-    quotedId: null,
-    ...over,
-  };
+  return { env, send, importText, rows };
 }

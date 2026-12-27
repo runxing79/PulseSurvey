@@ -2,51 +2,36 @@
  * GET /api/messages — a page of messages, newest first.
  * GET /api/export   — everything that matches, as CSV.
  *
- * Both need a signed-in visitor. The worker's bypass token passes the Site's
- * sign-in gate but carries no identity, so it can write and never read.
+ * Both need a signed-in visitor.
  */
 import type { Database } from './database.ts';
+import { canImport, isSignedIn } from './visitor.ts';
 
 export type MessageRow = {
   id: string;
   sentAt: number;
-  authorName: string;
+  authorName: string | null;
   kind: string;
   body: string | null;
   mediaName: string | null;
-  quotedId: string | null;
-  quotedAuthor: string | null;
-  quotedBody: string | null;
-  editedAt: number | null;
-  deletedAt: number | null;
+  edited: number;
 };
 
-type Env = { db: Database; chatId: string };
+type Env = { db: Database };
 type Cursor = { sentAt: number; id: string };
-
-const NAME = (table: string) => `COALESCE(${table}.author_name, (
-  SELECT n.author_name FROM messages AS n WHERE n.chat_id = ${table}.chat_id
-    AND n.author_id = ${table}.author_id AND n.author_name IS NOT NULL
-  ORDER BY n.sent_at DESC LIMIT 1))`;
 
 // instr() rather than LIKE: D1 rejects LIKE patterns over 50 bytes.
 const SELECT = `
-SELECT m.id, m.sent_at AS sentAt, COALESCE(${NAME('m')}, 'Unknown') AS authorName,
-  m.kind, m.body, m.media_name AS mediaName, m.quoted_id AS quotedId,
-  CASE WHEN q.id IS NULL THEN NULL ELSE COALESCE(${NAME('q')}, 'Unknown') END
-    AS quotedAuthor,
-  substr(q.body, 1, 200) AS quotedBody,
-  m.edited_at AS editedAt, m.deleted_at AS deletedAt
-FROM messages AS m
-LEFT JOIN messages AS q ON q.chat_id = m.chat_id AND q.id = m.quoted_id
-WHERE m.chat_id = ?1
-  AND (?2 IS NULL OR instr(lower(m.body), lower(?2)) > 0)
-  AND (?3 IS NULL OR m.kind = ?3)
-  AND (?4 IS NULL OR m.sent_at >= ?4)
-  AND (?5 IS NULL OR m.sent_at < ?5)
-  AND (?6 IS NULL OR (m.sent_at, m.id) < (?6, ?7))
-ORDER BY m.sent_at DESC, m.id DESC
-LIMIT ?8`;
+SELECT id, sent_at AS sentAt, author_name AS authorName, kind, body,
+  media_name AS mediaName, edited
+FROM messages
+WHERE (?1 IS NULL OR instr(lower(body), lower(?1)) > 0)
+  AND (?2 IS NULL OR kind = ?2)
+  AND (?3 IS NULL OR sent_at >= ?3)
+  AND (?4 IS NULL OR sent_at < ?4)
+  AND (?5 IS NULL OR (sent_at, id) < (?5, ?6))
+ORDER BY sent_at DESC, id DESC
+LIMIT ?7`;
 
 async function page(
   url: URL,
@@ -62,7 +47,6 @@ async function page(
   const { results } = await env.db
     .prepare(SELECT)
     .bind(
-      env.chatId,
       text('q'),
       text('kind'),
       time('from'),
@@ -81,8 +65,6 @@ async function page(
   return { rows, next };
 }
 
-const signedIn = (request: Request) =>
-  Boolean(request.headers.get('oai-authenticated-user-email'));
 const forbidden = () =>
   Response.json({ ok: false, error: 'sign_in_required' }, { status: 403 });
 const PRIVATE = { 'cache-control': 'private, no-store' };
@@ -90,9 +72,9 @@ const PRIVATE = { 'cache-control': 'private, no-store' };
 /** Query: q, kind, from, to (epoch ms), cursor, limit (1–200, default 50). */
 export async function handleMessages(
   request: Request,
-  env: Env,
+  env: Env & { uploaderEmails: string },
 ): Promise<Response> {
-  if (!signedIn(request)) return forbidden();
+  if (!isSignedIn(request)) return forbidden();
   const url = new URL(request.url);
   const [, sentAt, id] =
     /^(\d+)_(.+)$/.exec(url.searchParams.get('cursor') ?? '') ?? [];
@@ -107,20 +89,16 @@ export async function handleMessages(
     limit,
   );
   const { results } = await env.db
-    .prepare(
-      'SELECT connected, last_seen_at AS lastSeenAt FROM sync_status WHERE chat_id = ?1',
-    )
-    .bind(env.chatId)
-    .all<{ connected: number; lastSeenAt: number }>();
-  const sync = results[0];
+    .prepare('SELECT max(sent_at) AS latest FROM messages')
+    .bind()
+    .all<{ latest: number | null }>();
   return Response.json(
     {
       ok: true,
       messages: rows,
       nextCursor: next ? `${next.sentAt}_${next.id}` : null,
-      sync: sync
-        ? { connected: sync.connected === 1, lastSeenAt: sync.lastSeenAt }
-        : null,
+      latest: results[0]?.latest ?? null,
+      canImport: canImport(request, env.uploaderEmails),
     },
     { headers: PRIVATE },
   );
@@ -131,7 +109,7 @@ export async function handleExport(
   request: Request,
   env: Env,
 ): Promise<Response> {
-  if (!signedIn(request)) return forbidden();
+  if (!isSignedIn(request)) return forbidden();
   const url = new URL(request.url);
   const encoder = new TextEncoder();
   let cursor: Cursor | null = null;
@@ -139,9 +117,7 @@ export async function handleExport(
     start(controller) {
       // The byte-order mark makes Excel read the file as UTF-8.
       controller.enqueue(
-        encoder.encode(
-          '\ufeffsent_at,author,kind,body,media,edited,deleted\r\n',
-        ),
+        encoder.encode('\ufeffsent_at,author,kind,body,media,edited\r\n'),
       );
     },
     async pull(controller) {
@@ -153,8 +129,7 @@ export async function handleExport(
           r.kind,
           r.body,
           r.mediaName,
-          r.editedAt ? 'yes' : '',
-          r.deletedAt ? 'yes' : '',
+          r.edited ? 'yes' : '',
         ]
           .map(csvCell)
           .join(','),

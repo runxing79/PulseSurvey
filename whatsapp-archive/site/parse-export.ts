@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import type { Kind, MessageEvent } from '../site/contract.ts';
+/** Runs in the browser: turns the text of an exported chat into messages. */
+import type { ChatMessage, Kind, Revision } from './contract.ts';
 
 export type DateOrder = 'dmy' | 'mdy' | 'ymd';
 export type ParseOptions = {
@@ -8,6 +8,15 @@ export type ParseOptions = {
   /** Only needed when the file itself does not settle it. */
   dateOrder?: DateOrder;
 };
+export type ParsedChat = { messages: ChatMessage[]; revisions: Revision[] };
+
+/** The page should ask the visitor, then parse again with `dateOrder` set. */
+export class AmbiguousDatesError extends Error {
+  constructor() {
+    super('These dates could be day/month or month/day.');
+    this.name = 'AmbiguousDatesError';
+  }
+}
 
 // iOS:     [27/12/2026, 9:41:03 PM] Ann: hello
 // Android: 27/12/2026, 21:41 - Ann: hello
@@ -22,49 +31,54 @@ type Entry = {
   rest: string;
 };
 
-export function parseExport(
+export async function parseExport(
   text: string,
   { timeZone, dateOrder }: ParseOptions,
-): MessageEvent[] {
+): Promise<ParsedChat> {
   const entries = readEntries(text);
   const order = dateOrder ?? detectDateOrder(entries);
   const toUtc = zoneConverter(timeZone);
   const seen = new Map<string, number>();
-  const events: MessageEvent[] = [];
+  const revised = new Set<number>();
+  const pending: Promise<ChatMessage>[] = [];
 
   for (const entry of entries) {
-    const content = readRest(entry.rest);
-    if (!content) continue;
     const [year, month, day] = ymd(entry.date, order);
     const { hour, minute, second } = entry;
     const sentAt = toUtc(Date.UTC(year, month - 1, day, hour, minute, second));
-    // Exports have no ids. Counting repeats keeps two equal messages apart
-    // while giving each the same id every time the file is imported.
-    const key = JSON.stringify([
-      sentAt,
-      content.authorName,
-      content.body,
-      content.mediaName,
-      content.kind,
-    ]);
+    const content = readRest(entry.rest);
+    if (!content || content.edited) revised.add(sentAt);
+    if (!content) continue;
+    // Exports have no ids. This one leaves the author out, because the same
+    // person has another name on another phone, or once saved as a contact.
+    // Counting repeats keeps two equal messages apart.
+    const { kind, body, mediaName } = content;
+    const key = JSON.stringify([sentAt, kind, body, mediaName]);
     const repeat = seen.get(key) ?? 0;
     seen.set(key, repeat + 1);
-    events.push({
-      type: 'message',
-      id: `export-${hash(`${key}#${repeat}`)}`,
-      source: 'export',
-      sentAt,
-      authorId: content.authorName && `export-${hash(content.authorName)}`,
-      ...content,
-      authorName: content.authorName && maskPhone(content.authorName),
-      quotedId: null,
-    });
+    pending.push(
+      hash(`${key}#${repeat}`).then((id) => ({ id, sentAt, ...content })),
+    );
   }
-  return events;
+
+  const messages = await Promise.all(pending);
+  const keep = new Map([...revised].map((at) => [at, new Array<string>()]));
+  for (const { id, sentAt } of messages) keep.get(sentAt)?.push(id);
+  return {
+    messages,
+    revisions: [...keep].map(([sentAt, ids]) => ({ sentAt, keep: ids })),
+  };
 }
 
-const hash = (value: string) =>
-  createHash('sha256').update(value).digest('hex').slice(0, 24);
+async function hash(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(value),
+  );
+  return Array.from(new Uint8Array(digest, 0, 12), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+}
 
 /** Members who are not in the exporter's contacts appear as a phone number. */
 function maskPhone(name: string): string {
@@ -139,9 +153,7 @@ function detectDateOrder(entries: Entry[]): DateOrder {
     .sort((a, b) => a.steps - b.steps);
   const [best, second] = ranked;
   if (!best || (second && second.steps === best.steps)) {
-    throw new Error(
-      'Cannot tell day/month from month/day in this file. Pass --date-order dmy or mdy.',
-    );
+    throw new AmbiguousDatesError();
   }
   return best.order;
 }
@@ -178,7 +190,7 @@ function zoneConverter(timeZone: string): (wallClock: number) => number {
   };
 }
 
-type Content = Pick<MessageEvent, 'authorName' | 'kind' | 'body' | 'mediaName'>;
+type Content = Omit<ChatMessage, 'id' | 'sentAt'>;
 
 const DELETED = /^(?:This message was deleted|You deleted this message)\b/i;
 const SYSTEM =
@@ -189,38 +201,41 @@ const OMITTED =
 const ATTACHED =
   /^\u200e?(?:<attached: ([^>\n]+)>|(\S[^\n]*?) \(file attached\))(?:\n([\s\S]*))?$/;
 
+/** Returns null for a message that was deleted for everyone. */
 function readRest(rest: string): Content | null {
   const split = /^([^:\n]{1,100}): ([\s\S]*)$/.exec(rest);
   if (!split) return system(rest);
   const [, rawName = '', raw = ''] = split;
-  const authorName = clean(rawName).replace(/^~\s*/, '');
   // iOS files group notices under the group's name, behind an invisible mark.
   const marked = raw.startsWith('\u200e');
   const text = raw.replace(EDITED, '').trimEnd();
+  const make = (
+    kind: Kind,
+    body?: string | null,
+    mediaName?: string | null,
+  ): Content => ({
+    authorName: maskPhone(clean(rawName).replace(/^~\s*/, '')),
+    kind,
+    body: clean(body ?? '') || null,
+    mediaName: clean(mediaName ?? '') || null,
+    edited: EDITED.test(raw),
+  });
 
   if (DELETED.test(clean(text))) return null;
   const attached = ATTACHED.exec(text);
   if (attached) {
-    const mediaName = clean(attached[1] ?? attached[2] ?? '');
-    const body = clean(attached[3] ?? '') || null;
-    return { authorName, kind: kindOfFile(mediaName), body, mediaName };
+    const name = clean(attached[1] ?? attached[2] ?? '');
+    return make(kindOfFile(name), attached[3], name);
   }
   const omitted = OMITTED.exec(text);
   if (omitted) {
-    const label = (omitted[2] ?? '').toLowerCase();
-    const kind = OMITTED_KINDS[label] ?? 'media';
-    const detail = clean(omitted[1] ?? '') || null;
+    const kind = OMITTED_KINDS[(omitted[2] ?? '').toLowerCase()] ?? 'media';
     return kind === 'document'
-      ? { authorName, kind, body: null, mediaName: detail }
-      : { authorName, kind, body: detail, mediaName: null };
+      ? make(kind, null, omitted[1])
+      : make(kind, omitted[1]);
   }
   if (marked && SYSTEM.test(text)) return system(text);
-  return {
-    authorName,
-    kind: 'text',
-    body: clean(text) || null,
-    mediaName: null,
-  };
+  return make('text', text);
 }
 
 const OMITTED_KINDS: Record<string, Kind> = {
@@ -238,10 +253,12 @@ const system = (text: string): Content => ({
   kind: 'system',
   body: clean(text),
   mediaName: null,
+  edited: false,
 });
 
-/** Keeps the marks around mentions, which matchText() relies on. */
-const clean = (text: string) => text.replace(/[\u200e\u200f]/g, '').trim();
+/** Drops the invisible direction marks WhatsApp adds, also around mentions. */
+const clean = (text: string) =>
+  text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
 
 function kindOfFile(name: string): Kind {
   const extension = name.split('.').at(-1)?.toLowerCase() ?? '';

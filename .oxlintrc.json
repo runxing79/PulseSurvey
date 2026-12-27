@@ -30,7 +30,7 @@
     "dist/**",
     "coverage/**",
     "next-env.d.ts",
-    "whatsapp-ingest/test/**"
+    "whatsapp-archive/test/**"
   ],
   "rules": {
     "no-array-constructor": "error",
