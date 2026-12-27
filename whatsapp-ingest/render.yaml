@@ -1,0 +1,35 @@
+# Separate Blueprint, so applying it never touches the Team Pulse survey.
+# In Render: New > Blueprint > this repository, and set the Blueprint path to
+# whatsapp-ingest/render.yaml.
+services:
+  - type: worker
+    name: whatsapp-ingest
+    runtime: node
+    plan: starter # Workers and disks are not available on the free plan.
+    region: singapore
+    branch: claude/whatsapp-chat-export-ryvxkb
+    rootDir: whatsapp-ingest
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    # Holds the WhatsApp login and the queue of unsent messages.
+    disk:
+      name: whatsapp-ingest-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 22.24.0
+      - key: DATA_DIR
+        value: /var/data
+      - key: AUTHOR_SALT
+        generateValue: true
+      - key: SITE_URL
+        sync: false
+      - key: INGEST_SECRET
+        sync: false
+      - key: SITES_BYPASS_TOKEN
+        sync: false
+      - key: WA_PHONE
+        sync: false
+      - key: WA_GROUP
+        sync: false

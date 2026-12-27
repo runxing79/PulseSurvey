@@ -74,3 +74,8 @@ runtime dependencies, so the start command never needs a devDependency.
 | `npm run db:migrate`              | Apply pending migrations.                 |
 | `npm run lint` / `npm run format` | oxlint / oxfmt.                           |
 | `npm run typecheck`               | `tsc --noEmit`.                           |
+
+## WhatsApp group archive
+
+[`whatsapp-ingest/`](whatsapp-ingest/README.md) is a separate service with its own
+dependencies and Render Blueprint. It shares nothing with the survey.
